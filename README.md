@@ -36,3 +36,16 @@ python -m http.server 8124 --bind 127.0.0.1
 
 首屏约 18 MB（wasm 8.7 + 模型 7.8 + three 1.3 + esm 0.9），资源由 GitHub Pages CDN 提供，
 浏览器缓存后再次访问为 0 请求。
+
+## 首屏优化（本地改动，非上游）
+
+上游页面在初始化时无条件加载 MediaPipe（wasm 8.7 MB + 手势模型 7.8 MB），
+访客只为看树也要先下 18 MB。本版本改为**按需加载**：
+
+1. 初始化只调用 `initGestureEntry()`，显示"点『镜头』开启手势"，不发起任何手势相关请求；
+2. 手势库 `@mediapipe/tasks-vision` 由静态 `import` 改为 `await import()` 动态导入（再省 879 KB）；
+3. 点「镜头」或「重试」触发 `bootGesture()`，此时才拉 wasm + 模型并启动摄像头；
+4. 其余逻辑（粒子、bloom、照片、音乐、手势识别本身）未改动。
+
+**效果**：首屏从约 18 MB 降到约 **1.37 MB**（index.html + three.js + 9 个 addon），
+4G 下 3–5 秒出画面；手势功能完整保留。

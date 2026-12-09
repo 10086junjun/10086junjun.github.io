@@ -194,7 +194,7 @@
         import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
         import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
         import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; 
-        import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+        // 手势库改为动态 import，首屏不加载（省 879KB）
 
         // Clean Database Name
 const DB_NAME = "GrandTreeDB_v17_Clean"; 
@@ -247,7 +247,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
                 if(ms){ bgmAudio.src=URL.createObjectURL(ms); if(EXPORTED_DATA) { document.body.addEventListener('click', () => { if(!isMusicPlaying) toggleMusicPlay(); }, { once: true }); } updatePlayBtnUI(false); } 
             } catch(e){console.warn(e);}
             
-            initMediaPipe(); 
+            initGestureEntry();
             initDraggableTitle();
             
             setMode('TREE');
@@ -255,7 +255,9 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
 
         function initDraggableTitle(){const t=document.getElementById('title-container');let d=false,ox=0,oy=0;const start=e=>{const r=t.getBoundingClientRect();d=true;ox=e.clientX-r.left;oy=e.clientY-r.top;t.style.transform='none';t.style.left=r.left+'px';t.style.top=r.top+'px';};const move=e=>{if(!d)return;const w=window.innerWidth,h=window.innerHeight;t.style.left=Math.max(-30,Math.min(w-60,Math.round(e.clientX-ox)))+'px';t.style.top=Math.max(0,Math.min(h-70,Math.round(e.clientY-oy)))+'px';};t.addEventListener('pointerdown',e=>{try{t.setPointerCapture(e.pointerId)}catch(_){};start(e);});t.addEventListener('pointermove',move);['pointerup','pointercancel','pointerleave'].forEach(n=>t.addEventListener(n,()=>{d=false;}));}
         window.toggleUI=()=> { STATE.uiVisible=!STATE.uiVisible; document.getElementById('left-sidebar').classList.toggle('panel-hidden', !STATE.uiVisible); document.querySelector('.bottom-left-panel').classList.toggle('panel-hidden', !STATE.uiVisible); };
-        window.toggleCameraDisplay=()=> { STATE.cameraVisible=!STATE.cameraVisible; document.getElementById('webcam-wrapper').classList.toggle('camera-hidden', !STATE.cameraVisible); };
+        window.toggleCameraDisplay=()=> {
+            if (!gestureBooted) { STATE.cameraVisible = true; document.getElementById('webcam-wrapper').classList.remove('camera-hidden'); bootGesture(); return; }
+            STATE.cameraVisible=!STATE.cameraVisible; document.getElementById('webcam-wrapper').classList.toggle('camera-hidden', !STATE.cameraVisible); };
         window.toggleFullScreen=()=> { if(!document.fullscreenElement)document.documentElement.requestFullscreen();else document.exitFullscreen(); };
         function loadTextConfig() { const s=JSON.parse(localStorage.getItem('v16_text_config')); if(s){ document.getElementById('input-line1').value=s.line1||""; document.getElementById('input-line2').value=s.line2||""; document.getElementById('font-select').value=s.fontKey||"style1"; document.getElementById('slider-fontsize').value=s.size||100; document.getElementById('color-picker').value=s.color||"#fceea7"; applyTextConfig(s.fontKey,s.line1,s.line2,s.size,s.color); } else { document.getElementById('input-line1').value="Merry"; document.getElementById('input-line2').value="Christmas"; applyTextConfig("style1","Merry","Christmas",100,"#fceea7"); } }
         window.updateTextConfig=()=> { const k=document.getElementById('font-select').value, l1=document.getElementById('input-line1').value, l2=document.getElementById('input-line2').value, s=document.getElementById('slider-fontsize').value, c=document.getElementById('color-picker').value; localStorage.setItem('v16_text_config',JSON.stringify({fontKey:k,line1:l1,line2:l2,size:s,color:c})); applyTextConfig(k,l1,l2,s,c); };
@@ -454,6 +456,28 @@ window.addEventListener('keydown', (e) => {
         // ---------- 摄像头 / 手势：带可见状态与重试 ----------
         let CAM_STATE = 'idle', camStream = null, camStarting = false;
 
+        var gestureBooted = false;
+        function initGestureEntry() {
+            // 懒加载：首屏不拉 wasm(8.7MB) 与手势模型(7.8MB)，等用户主动开启
+            const msg = document.getElementById('cam-msg');
+            if (msg) msg.innerText = '点『镜头』开启手势';
+            const tb = document.getElementById('toggle-cam-btn');
+            if (tb) tb.innerText = '📷 开启手势';
+            const btn = document.getElementById('cam-retry');
+            if (btn) btn.classList.add('show');
+            refreshHint();
+        }
+        async function bootGesture() {
+            if (gestureBooted) return;
+            gestureBooted = true;
+            const tb = document.getElementById('toggle-cam-btn');
+            if (tb) tb.innerText = '📷 隐藏画面';
+            const msg = document.getElementById('cam-msg');
+            if (msg) msg.innerText = '正在加载手势模型…';
+            await initMediaPipe();
+        }
+        window.bootGesture = bootGesture;
+
         function camHint() {
             switch (CAM_STATE) {
                 case 'live': return STATE.hand.detected ? ' · 手势识别中' : ' · 等待手势（20-30cm）';
@@ -463,7 +487,7 @@ window.addEventListener('keydown', (e) => {
                 case 'no-device': return ' · 没找到摄像头';
                 case 'ended': return ' · 摄像头已断开：点『重试』';
                 case 'error': return ' · 摄像头异常：点『重试』';
-                default: return '';
+                default: return gestureBooted ? '' : ' · 手势未启用（点『镜头』开启）';
             }
         }
 
@@ -528,6 +552,7 @@ window.addEventListener('keydown', (e) => {
         async function initMediaPipe() {
             await startCamera();
             try {
+                const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
                 const v = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
                 const opts = (delegate) => ({ baseOptions: { modelAssetPath: "./vendor/models/hand_landmarker.task", delegate: delegate }, runningMode: "VIDEO", numHands: 1 });
                 try { handLandmarker = await HandLandmarker.createFromOptions(v, opts("GPU")); }
@@ -538,7 +563,7 @@ window.addEventListener('keydown', (e) => {
 
         (function bindCamRetry() {
             const b = document.getElementById('cam-retry');
-            if (b) b.addEventListener('click', () => { if (handLandmarker) startCamera(); else initMediaPipe(); });
+            if (b) b.addEventListener('click', () => { if (handLandmarker) startCamera(); else bootGesture(); });
         })();
 
         window.addEventListener('pagehide', () => {
